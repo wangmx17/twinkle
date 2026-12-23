@@ -22,12 +22,11 @@ def test_musa_detection(monkeypatch):
         Platform.get_platform.cache_clear()
 
 
-@pytest.mark.parametrize('mask', ['3', '3,1'])
+@pytest.mark.parametrize('mask', ['1', '3,1'])
 def test_musa_worker_overrides_inherited_cuda_mask(mask):
     env = {'MUSA_VISIBLE_DEVICES': mask, 'CUDA_VISIBLE_DEVICES': '0,1,2,3'}
     Platform.get_platform('MUSA').set_extra_envs(env)
-    assert env['MUSA_VISIBLE_DEVICES'] == env['CUDA_VISIBLE_DEVICES'] == mask
-    assert env['RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES'] == '1'
+    assert env == {'MUSA_VISIBLE_DEVICES': mask, 'CUDA_VISIBLE_DEVICES': mask}
     cuda = {'CUDA_VISIBLE_DEVICES': '0'}
     GPU.set_extra_envs(cuda)
     assert cuda == {'CUDA_VISIBLE_DEVICES': '0'}

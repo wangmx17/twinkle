@@ -13,6 +13,5 @@ class MUSA(GPU):
 
     @classmethod
     def set_extra_envs(cls, env_vars: dict[str, str]) -> None:
-        # The placement group owns the GPUs. Keep Ray from clearing the actor's assigned IDs.
-        env_vars['RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES'] = '1'
+        # CUDA compatibility APIs must see the same devices in the same order as MUSA.
         env_vars['CUDA_VISIBLE_DEVICES'] = env_vars[cls.visible_device_env()]
