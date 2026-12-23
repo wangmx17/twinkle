@@ -372,6 +372,9 @@ def test_trainer_validation_failure_releases_metadata_group(monkeypatch):
     from twinkle.checkpoint_engine.delta import DeltaSyncConfig
     from twinkle.checkpoint_engine.delta.trainer import mixin as delta_trainer
 
+    # The cleanup path requires a supported transport, regardless of the host running this test.
+    gpu = Platform.get_platform('GPU')
+    monkeypatch.setattr(Platform, 'get_platform', staticmethod(lambda: gpu))
     trainer = FSDPDeltaTrainer()
     group = object()
     monkeypatch.setattr(delta_trainer.dist, 'is_initialized', lambda: True)
@@ -384,6 +387,20 @@ def test_trainer_validation_failure_releases_metadata_group(monkeypatch):
     destroy.assert_called_once_with(group)
     assert trainer._delta_metadata_group is None
     assert trainer._delta_engine is None
+
+
+def test_musa_delta_fails_before_creating_metadata_group(monkeypatch):
+    from twinkle.checkpoint_engine.delta import DeltaSyncConfig
+    from twinkle.checkpoint_engine.delta.trainer import mixin as delta_trainer
+
+    musa = Platform.get_platform('MUSA')
+    monkeypatch.setattr(Platform, 'get_platform', staticmethod(lambda: musa))
+    monkeypatch.setattr(delta_trainer.dist, 'is_initialized', lambda: True)
+    new_group = Mock()
+    monkeypatch.setattr(delta_trainer.dist, 'new_group', new_group)
+    with pytest.raises(ValueError, match="does not support platform 'MUSA'"):
+        FSDPDeltaTrainer()._initialize_delta_engine(DeltaSyncConfig())
+    new_group.assert_not_called()
 
 
 def exercise_fsdp_export(rank, rendezvous):

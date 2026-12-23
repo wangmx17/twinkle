@@ -112,12 +112,9 @@ class ResourceManager:
         device_types = {group.device_type.upper() for group in groups} - {'CPU'}
         assert len(device_types) <= 1
 
-        if not device_types:
-            # Pure cpu task
-            device_type = 'CPU'
-        else:
-            device_type = next(iter(device_types))
-            device_type = Platform.get_platform(device_type).ray_device_type()
+        # Several platforms share Ray's GPU resource but expose different device masks.
+        platform_name = next(iter(device_types), 'CPU')
+        device_type = 'CPU' if platform_name == 'CPU' else Platform.get_platform(platform_name).ray_device_type()
 
         for group in groups:
             ranks = group.ranks
@@ -265,7 +262,7 @@ class ResourceManager:
 
         @ray.remote
         def get_visible_devices():
-            return os.environ.get(Platform.get_platform(device_type).visible_device_env())
+            return os.environ.get(Platform.get_platform(platform_name).visible_device_env())
 
         if self.placement_groups:
             visible_device_futures = []

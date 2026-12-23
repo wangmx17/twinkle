@@ -135,6 +135,7 @@ def test_external_device_allocation_preserves_order(monkeypatch, device_type):
 @pytest.mark.parametrize('device_type,visible_env,expected', [
     ('NPU', 'ASCEND_RT_VISIBLE_DEVICES', ['6,13', '7,12']),
     ('GPU', 'CUDA_VISIBLE_DEVICES', ['13,6', '12,7']),
+    ('MUSA', 'MUSA_VISIBLE_DEVICES', ['13,6', '12,7']),
 ])
 @pytest.mark.parametrize('placement_source', ['group', 'lend', 'lend_registry'])
 def test_worker_visibility_preserves_devices_and_orders_npu_ids(
@@ -159,8 +160,9 @@ def test_worker_visibility_preserves_devices_and_orders_npu_ids(
     monkeypatch.setattr(RayHelper, 'group_info', lambda group: info)
     monkeypatch.setattr(RayHelper, 'get_master_id_port', lambda placement_group: ('127.0.0.1', 12345))
     monkeypatch.setattr(RayHelper, '_created_actors', [])
-    monkeypatch.setattr(Platform, 'get_platform', lambda platform: SimpleNamespace(
-        visible_device_env=lambda: visible_env, set_extra_envs=lambda env_vars: None))
+    if device_type == 'NPU':
+        monkeypatch.setattr(Platform, 'get_platform', lambda platform: SimpleNamespace(
+            visible_device_env=lambda: visible_env, set_extra_envs=lambda env_vars: None))
     monkeypatch.setattr(ray.util.scheduling_strategies, 'PlacementGroupSchedulingStrategy',
                         lambda **kwargs: SimpleNamespace(**kwargs))
     remote = Mock()
@@ -179,6 +181,8 @@ def test_worker_visibility_preserves_devices_and_orders_npu_ids(
     environments = [call.kwargs['runtime_env']['env_vars'] for call in remote.options.call_args_list]
     assert [env[visible_env] for env in environments] == expected
     assert all(env[f'RAY_EXPERIMENTAL_NOSET_{visible_env}'] == '1' for env in environments)
+    if device_type == 'MUSA':
+        assert [env['CUDA_VISIBLE_DEVICES'] for env in environments] == expected
     assert [placement['ranks'] for placement in placements] == [[0, 1], [2, 3]]
     assert [placement['gpu_rank'] for placement in placements] == [['13', '6'], ['12', '7']]
     assert [table[rank]['gpu_rank'] for rank in range(4)] == devices
