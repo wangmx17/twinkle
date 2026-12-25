@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -116,7 +117,7 @@ def test_worker_device_order_preserves_group_allocation(monkeypatch, device_type
     assert [manager.rank_placements[rank]['gpu_rank'] for rank in range(8)] == [6, 13, 8, 9, 10, 11, 7, 12]
 
 
-@pytest.mark.parametrize('device_type', ['NPU', 'GPU'])
+@pytest.mark.parametrize('device_type', ['NPU', 'GPU', 'MUSA'])
 def test_external_device_allocation_preserves_order(monkeypatch, device_type):
     import ray
 
@@ -132,9 +133,16 @@ def test_external_device_allocation_preserves_order(monkeypatch, device_type):
     assert devices == ['6', '13', '8', '9', '10', '11', '7', '12']
 
 
+def test_noset_env_protects_musa_and_cuda_masks():
+    flags = ResourceManager.noset_env()
+    assert flags['RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES'] == '1'
+    assert flags['RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES'] == '1'
+
+
 @pytest.mark.parametrize('device_type,visible_env,expected', [
     ('NPU', 'ASCEND_RT_VISIBLE_DEVICES', ['6,13', '7,12']),
     ('GPU', 'CUDA_VISIBLE_DEVICES', ['13,6', '12,7']),
+    ('MUSA', 'MUSA_VISIBLE_DEVICES', ['13,6', '12,7']),
 ])
 @pytest.mark.parametrize('placement_source', ['group', 'lend', 'lend_registry'])
 def test_worker_visibility_preserves_devices_and_orders_npu_ids(
@@ -144,6 +152,12 @@ def test_worker_visibility_preserves_devices_and_orders_npu_ids(
     import ray.util.scheduling_strategies
 
     from twinkle.infra._ray.ray_helper import RayHelper
+
+    monkeypatch.delenv(f'RAY_EXPERIMENTAL_NOSET_{visible_env}', raising=False)
+    if device_type == 'MUSA':
+        monkeypatch.delenv('RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES', raising=False)
+        monkeypatch.setenv('MUSA_VISIBLE_DEVICES', '13,6,12,7')
+        monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0,1,2,3')
 
     pg = object()
     devices = ['13', '6', '12', '7']
@@ -159,8 +173,9 @@ def test_worker_visibility_preserves_devices_and_orders_npu_ids(
     monkeypatch.setattr(RayHelper, 'group_info', lambda group: info)
     monkeypatch.setattr(RayHelper, 'get_master_id_port', lambda placement_group: ('127.0.0.1', 12345))
     monkeypatch.setattr(RayHelper, '_created_actors', [])
-    monkeypatch.setattr(Platform, 'get_platform', lambda platform: SimpleNamespace(
-        visible_device_env=lambda: visible_env, set_extra_envs=lambda env_vars: None))
+    if device_type == 'NPU':
+        monkeypatch.setattr(Platform, 'get_platform', lambda platform: SimpleNamespace(
+            visible_device_env=lambda: visible_env, set_extra_envs=lambda env_vars: None))
     monkeypatch.setattr(ray.util.scheduling_strategies, 'PlacementGroupSchedulingStrategy',
                         lambda **kwargs: SimpleNamespace(**kwargs))
     remote = Mock()
@@ -179,6 +194,12 @@ def test_worker_visibility_preserves_devices_and_orders_npu_ids(
     environments = [call.kwargs['runtime_env']['env_vars'] for call in remote.options.call_args_list]
     assert [env[visible_env] for env in environments] == expected
     assert all(env[f'RAY_EXPERIMENTAL_NOSET_{visible_env}'] == '1' for env in environments)
+    assert f'RAY_EXPERIMENTAL_NOSET_{visible_env}' not in os.environ
+    if device_type == 'MUSA':
+        assert [env['CUDA_VISIBLE_DEVICES'] for env in environments] == expected
+        assert all(env['RAY_EXPERIMENTAL_NOSET_CUDA_VISIBLE_DEVICES'] == '1' for env in environments)
+        assert os.environ['MUSA_VISIBLE_DEVICES'] == '13,6,12,7'
+        assert os.environ['CUDA_VISIBLE_DEVICES'] == '0,1,2,3'
     assert [placement['ranks'] for placement in placements] == [[0, 1], [2, 3]]
     assert [placement['gpu_rank'] for placement in placements] == [['13', '6'], ['12', '7']]
     assert [table[rank]['gpu_rank'] for rank in range(4)] == devices

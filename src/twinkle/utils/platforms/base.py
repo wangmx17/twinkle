@@ -28,7 +28,7 @@ class Platform(ABC):
 
     @staticmethod
     def get_platform_names() -> List[str]:
-        return ['GPU', 'NPU', 'XPU', 'MXC', 'MPS']
+        return ['GPU', 'NPU', 'XPU', 'MXC', 'MPS', 'MUSA']
 
     @staticmethod
     @lru_cache
@@ -47,6 +47,9 @@ class Platform(ABC):
             elif shutil.which('mx-smi'):
                 from .metax import Metax
                 return Metax
+            elif shutil.which('mthreads-gmi'):
+                from .musa import MUSA
+                return MUSA
             elif shutil.which('nvidia-smi'):
                 from .gpu import GPU
                 return GPU
@@ -62,6 +65,9 @@ class Platform(ABC):
         elif platform.upper() in ('MXC', 'METAX'):
             from .metax import Metax
             return Metax
+        elif platform.upper() == 'MUSA':
+            from .musa import MUSA
+            return MUSA
         elif platform.upper() == 'XPU':
             from .xpu import XPU, ensure_xpu_compat
             ensure_xpu_compat()

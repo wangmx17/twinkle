@@ -5,7 +5,7 @@ import os
 from typing import Dict, List, Optional
 
 from twinkle import DeviceGroup, Platform
-from twinkle.utils import get_logger
+from twinkle.utils import MUSA, get_logger
 
 logger = get_logger()
 
@@ -49,6 +49,9 @@ class ResourceManager:
         import ray
         manager = cls.__new__(cls)
         width = group.gpus_per_worker
+        if (group.device_type or '').upper() == 'MUSA':
+            ids = MUSA.validate_device_ids(devices)
+            devices = [str(device) for device in ids]
         if len(devices) % width:
             raise ValueError('Allocation device count must be divisible by gpus_per_worker')
         chunks = [devices[index:index + width] for index in range(0, len(devices), width)]
@@ -112,12 +115,10 @@ class ResourceManager:
         device_types = {group.device_type.upper() for group in groups} - {'CPU'}
         assert len(device_types) <= 1
 
-        if not device_types:
-            # Pure cpu task
-            device_type = 'CPU'
-        else:
-            device_type = next(iter(device_types))
-            device_type = Platform.get_platform(device_type).ray_device_type()
+        # Several platforms share Ray's GPU resource but expose different device masks.
+        platform_name = next(iter(device_types), 'CPU')
+        device_type = 'CPU' if platform_name == 'CPU' else Platform.get_platform(platform_name).ray_device_type()
+        is_musa = platform_name == 'MUSA'
 
         for group in groups:
             ranks = group.ranks
@@ -265,29 +266,37 @@ class ResourceManager:
 
         @ray.remote
         def get_visible_devices():
-            return os.environ.get(Platform.get_platform(device_type).visible_device_env())
+            mask = os.environ.get(Platform.get_platform(platform_name).visible_device_env())
+            if is_musa:
+                # Only this probe requests GPUs. The training actors have no Ray-assigned GPU IDs.
+                assigned = ray.get_runtime_context().get_accelerator_ids().get(device_type, [])
+                return mask, assigned
+            return mask
 
         if self.placement_groups:
             visible_device_futures = []
-            for pg in self.placement_groups:
-                probe_options = {'placement_group': pg}
-                if device_type == 'GPU':
-                    # Ask Ray for the GPUs owned by this placement group: a no-GPU probe only
-                    # sees the node-global visible list and every group would select its first entry.
-                    probe_options['num_gpus'] = nproc_per_node
-                else:
-                    probe_options['resources'] = {device_type: nproc_per_node}
-                visible_device_futures.append(get_visible_devices.options(**probe_options).remote())
-            self.visible_devices = ray.get(visible_device_futures)
-
-        visible_devices = []
-        for visible_device in self.visible_devices:
-            if visible_device:
-                visible_device = [int(device) for device in visible_device.split(',')]
-            else:
-                visible_device = list(range(nproc_per_node))
-            visible_devices.append(visible_device)
-        self.visible_devices = visible_devices
+            try:
+                for pg in self.placement_groups:
+                    probe_options = {'placement_group': pg}
+                    if device_type == 'GPU':
+                        # Ask Ray for the GPUs owned by this placement group: a no-GPU probe only
+                        # sees the node-global visible list and every group would select its first entry.
+                        probe_options['num_gpus'] = nproc_per_node
+                    else:
+                        probe_options['resources'] = {device_type: nproc_per_node}
+                    visible_device_futures.append(get_visible_devices.options(**probe_options).remote())
+                for result in ray.get(visible_device_futures):
+                    if is_musa:
+                        mask, assigned = result
+                        devices = MUSA.resolve_device_ids(mask, assigned, nproc_per_node)
+                    elif result:
+                        devices = [int(device) for device in result.split(',')]
+                    else:
+                        devices = list(range(nproc_per_node))
+                    self.visible_devices.append(devices)
+            except Exception:
+                self.destroy_placement_group()
+                raise
 
         self.node2pg: Dict[int, PlacementGroup] = {}
         # Map actual node indices to placement groups
@@ -415,6 +424,7 @@ class ResourceManager:
             'RAY_EXPERIMENTAL_NOSET_ROCR_VISIBLE_DEVICES': '1',
             'RAY_EXPERIMENTAL_NOSET_HIP_VISIBLE_DEVICES': '1',
             'RAY_EXPERIMENTAL_NOSET_ASCEND_RT_VISIBLE_DEVICES': '1',
+            'RAY_EXPERIMENTAL_NOSET_MUSA_VISIBLE_DEVICES': '1',
             'RAY_EXPERIMENTAL_NOSET_HABANA_VISIBLE_MODULES': '1',
             'RAY_EXPERIMENTAL_NOSET_NEURON_RT_VISIBLE_CORES': '1',
             'RAY_EXPERIMENTAL_NOSET_TPU_VISIBLE_CHIPS': '1',
