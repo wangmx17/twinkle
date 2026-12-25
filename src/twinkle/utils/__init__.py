@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from .logger import get_logger
     from .network import find_free_port, find_node_ip, is_valid_ipv6_address
     from .parallel import processing_lock
-    from .platforms import (GPU, NPU, XPU, Metax, Platform, ensure_hccl_socket_env, ensure_npu_backend,
+    from .platforms import (GPU, MUSA, NPU, XPU, Metax, Platform, ensure_hccl_socket_env, ensure_npu_backend,
                             is_metax_available)
     from .safetensors import LazyTensor, SafetensorLazyLoader, StreamingSafetensorSaver
     from .torch_utils import (clone_state_dict_to_cpu, pad_and_stack_tensors, pad_sequence_to_length,
@@ -47,8 +47,8 @@ else:
         'network': ['find_free_port', 'find_node_ip', 'is_valid_ipv6_address'],
         'parallel': ['processing_lock'],
         'platforms': [
-            'GPU', 'is_metax_available', 'Metax', 'NPU', 'Platform', 'ensure_hccl_socket_env', 'ensure_npu_backend',
-            'XPU'
+            'GPU', 'is_metax_available', 'Metax', 'MUSA', 'NPU', 'Platform', 'ensure_hccl_socket_env',
+            'ensure_npu_backend', 'XPU'
         ],
         'safetensors': ['LazyTensor', 'SafetensorLazyLoader', 'StreamingSafetensorSaver'],
         'torch_utils': [
